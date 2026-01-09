@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スーパー席替え - History Fix</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Zen Maru Gothic', sans-serif;
+            background-color: #FEF9E7;
+            background-image: radial-gradient(#E5E7EB 2px, transparent 2px);
+            background-size: 24px 24px;
+            color: #4B5563;
+            overflow-x: hidden;
+            touch-action: manipulation;
+        }
+
+        .sketch-box {
+            background: white;
+            border-radius: 20px;
+            border: 3px solid #E5E7EB;
+            box-shadow: 8px 8px 0px rgba(0,0,0,0.05);
+        }
+
+        .sticky-note {
+            position: relative !important; 
+            transition: transform 0.1s;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid transparent;
+            cursor: pointer;
+        }
+
+        .note-selected {
+            transform: scale(1.1);
+            z-index: 50;
+            box-shadow: 0 0 0 4px #10B981 !important;
+            border-color: #10B981 !important;
+        }
+
+        .shadow-cute {
+            box-shadow: 2px 4px 6px rgba(0,0,0,0.15);
+            border: none;
+        }
+
+        .border-formal {
+            background-color: white !important;
+            border: 2px solid black !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            color: black !important;
+        }
+        
+        .note-male { background-color: #E0F2FE; color: #0C4A6E; }
+        .note-female { background-color: #FCE7F3; color: #831843; }
+        .note-any { background-color: #FEF3C7; color: #78350F; }
+
+        .blackboard {
+            background-color: #2F4F4F;
+            border: 8px solid #DEB887;
+            border-radius: 8px;
+            color: white;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        .editor-cell-wrapper {
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        @media (min-width: 768px) {
+            .editor-cell-wrapper { width: 56px; height: 56px; }
+        }
+
+        .editor-cell {
+            width: 100%;
+            height: 100%;
+            user-select: none;
+            -webkit-user-select: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-width: 2px;
+            border-style: solid; 
+            box-sizing: border-box;
+            border-radius: 0.5rem;
+            cursor: pointer;
+            font-size: 1.5rem;
+        }
+
+        .emoji-fix {
+            font-family: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif !important;
+            line-height: normal !important;
+            display: inline-block;
+            margin-top: 2px;
+        }
+
+        .editor-empty { background-color: #E5E7EB; border-color: #9CA3AF; border-style: dashed; opacity: 0.6; }
+        .editor-filled { background-color: white; border-color: transparent; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+        .editor-fixed { border-color: #FACC15 !important; border-style: solid !important; background-color: #FEFCE8; z-index: 10; }
+
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white !important; background-image: none !important; padding: 0 !important; }
+            .sketch-box { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important;}
+            
+            .print-formal .sticky-note {
+                background: white !important;
+                border: 2px solid black !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                color: black !important;
+                font-family: 'Noto Serif JP', serif !important;
+                -webkit-print-color-adjust: exact;
+            }
+            .print-formal .blackboard {
+                background: white !important;
+                color: black !important;
+                border: none !important;
+                border-bottom: 2px solid black !important;
+                border-radius: 0 !important;
+                box-shadow: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen p-2 md:p-6">
+    <div id="app"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const TYPE_CYCLE = ['any', 'male', 'female', 'empty'];
+        const CELL_ICONS = { any: '🚻', male: '🚹', female: '🚺', empty: '❌' };
+
+        const getFontSize = (text) => {
+            if (!text) return '1rem';
+            const len = text.length;
+            if (len <= 3) return 'clamp(12px, 2.5vw, 16px)';
+            if (len <= 4) return 'clamp(10px, 2.2vw, 14px)';
+            if (len <= 6) return 'clamp(9px, 1.8vw, 12px)';
+            return 'clamp(8px, 1.5vw, 10px)'; 
+        };
+
+        const getSafeConfig = (r, c, oldConfig = []) => {
+            const rows = Number(r) || 1;
+            const cols = Number(c) || 1;
+            const newConfig = [];
+            for (let i = 0; i < rows; i++) {
+                const row = [];
+                for (let j = 0; j < cols; j++) {
+                    if (oldConfig[i] && oldConfig[i][j]) {
+                        row.push(oldConfig[i][j]);
+                    } else {
+                        row.push({ type: 'any', fixedName: null });
+                    }
+                }
+                newConfig.push(row);
+            }
+            return newConfig;
+        };
+        
+        const INITIAL_CLASS_TEMPLATE = {
+            id: 1,
+            name: '1組',
+            students: '',
+            rows: 5,
+            cols: 6,
+            config: getSafeConfig(5, 6)
+        };
+
+        function SeatApp() {
+            const [classes, setClasses] = useState([INITIAL_CLASS_TEMPLATE]);
+            const [currentClassId, setCurrentClassId] = useState(1);
+            const [history, setHistory] = useState([]);
+            const [isGenerated, setIsGenerated] = useState(false);
+            const [seats, setSeats] = useState([]); 
+            const [error, setError] = useState('');
+            const [saveMsg, setSaveMsg] = useState('');
+            const [isLayoutMode, setIsLayoutMode] = useState(false);
+            const [editTool, setEditTool] = useState('paint'); 
+            const [showFixModal, setShowFixModal] = useState(false); 
+            const [targetCell, setTargetCell] = useState(null);
+            const [swapSource, setSwapSource] = useState(null);
+            const [printStyle, setPrintStyle] = useState('cute'); 
+            const [viewDirection, setViewDirection] = useState('front'); 
+            const [showEyes, setShowEyes] = useState(true);
+            const [showStars, setShowStars] = useState(true);
+            const fileInputRef = useRef(null);
+
+            useEffect(() => {
+                try {
+                    const savedData = localStorage.getItem('seatApp_v15_data'); 
+                    const savedHistory = localStorage.getItem('seatApp_v15_history');
+                    if (savedData) {
+                        const parsed = JSON.parse(savedData);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            setClasses(parsed);
+                            setCurrentClassId(parsed[0].id);
+                        }
+                    }
+                    if (savedHistory) setHistory(JSON.parse(savedHistory));
+                } catch (e) { console.error("Load Error:", e); }
+            }, []);
+
+            const currentClass = classes.find(c => c.id === currentClassId) || classes[0] || INITIAL_CLASS_TEMPLATE;
+            const currentConfig = currentClass.config || getSafeConfig(currentClass.rows, currentClass.cols);
+
+            const saveState = (newClasses, newHistory) => {
+                if (newClasses) {
+                    setClasses(newClasses);
+                    localStorage.setItem('seatApp_v15_data', JSON.stringify(newClasses));
+                    setSaveMsg('保存済');
+                    setTimeout(() => setSaveMsg(''), 1000);
+                }
+                if (newHistory) {
+                    setHistory(newHistory);
+                    localStorage.setItem('seatApp_v15_history', JSON.stringify(newHistory));
+                }
+            };
+
+            const exportData = () => {
+                const data = { classes, history };
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `seat_data_${new Date().toISOString().slice(0,10)}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            };
+
+            const importData = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    try {
+                        const imported = JSON.parse(event.target.result);
+                        if (imported.classes) {
+                            setClasses(imported.classes);
+                            setCurrentClassId(imported.classes[0].id);
+                            localStorage.setItem('seatApp_v15_data', JSON.stringify(imported.classes));
+                        }
+                        if (imported.history) {
+                            setHistory(imported.history);
+                            localStorage.setItem('seatApp_v15_history', JSON.stringify(imported.history));
+                        }
+                        alert('データを読み込みました！');
+                    } catch (err) { alert('読み込みエラー'); }
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+            };
+
+            const handleDimensionChange = (key, val) => {
+                if (val === '') { updateClassDimension(key, ''); return; }
+                let num = parseInt(val);
+                if (isNaN(num)) return;
+                if (num > 15) num = 15;
+                updateClassDimension(key, num);
+            };
+
+            const handleDimensionBlur = (key) => {
+                let val = currentClass[key];
+                if (val === '' || val < 1) updateClassDimension(key, 1);
+            };
+
+            const updateClassDimension = (key, val) => {
+                const updatedClasses = classes.map(cls => {
+                    if (cls.id === currentClassId) {
+                        const r = key === 'rows' ? val : cls.rows;
+                        const c = key === 'cols' ? val : cls.cols;
+                        return { ...cls, [key]: val, config: getSafeConfig(r, c, cls.config) };
+                    }
+                    return cls;
+                });
+                saveState(updatedClasses);
+            };
+
+            const addClass = () => {
+                const name = prompt('新しいクラス名:');
+                if (!name) return;
+                const newId = Date.now();
+                const newClass = { ...INITIAL_CLASS_TEMPLATE, id: newId, name, config: getSafeConfig(5, 6) };
+                saveState([...classes, newClass]);
+                setCurrentClassId(newId);
+                setIsGenerated(false);
+            };
+
+            const deleteClass = (id, e) => {
+                e.stopPropagation();
+                if (classes.length <= 1) return alert('削除できません');
+                if (!confirm('削除しますか？')) return;
+                const updated = classes.filter(c => c.id !== id);
+                saveState(updated);
+                if (currentClassId === id) setCurrentClassId(updated[0].id);
+            };
+
+            const parseStudents = () => {
+                return (currentClass.students || '').split('\n').filter(s => s.trim()).map(line => {
+                    const p = line.split(/[,、\t\s]+/).map(x => x.trim());
+                    return {
+                        name: p[0],
+                        gender: p[1]?.match(/女|f|girl|woman/i) ? 'female' : 'male',
+                        isFront: p.some(x => x.match(/前|視力|目/i))
+                    };
+                });
+            };
+
+            const generateSeats = () => {
+                const list = parseStudents();
+                if (!list.length) return setError('名簿を入力してください');
+                setError('');
+                setSwapSource(null);
+
+                const rows = Number(currentClass.rows) || 1;
+                const cols = Number(currentClass.cols) || 1;
+                const grid = Array(rows).fill().map(() => Array(cols).fill(null));
+                
+                let assigned = new Set();
+                let slots = { front: [], normal: [] };
+
+                currentConfig.forEach((row, r) => {
+                    row.forEach((cell, c) => {
+                        if (cell.type === 'empty') return;
+                        if (cell.fixedName) {
+                            grid[r][c] = cell.fixedName;
+                            if (list.some(s => s.name === cell.fixedName)) assigned.add(cell.fixedName);
+                        } else {
+                            const slot = { r, c, type: cell.type };
+                            if (r < 2) slots.front.push(slot); else slots.normal.push(slot);
+                        }
+                    });
+                });
+
+                const available = list.filter(s => !assigned.has(s.name));
+                const shuffle = arr => arr.sort(() => Math.random() - 0.5);
+                const frontStudents = shuffle(available.filter(s => s.isFront));
+                const normalStudents = shuffle(available.filter(s => !s.isFront));
+
+                shuffle(slots.front);
+                frontStudents.forEach(st => {
+                    const idx = slots.front.findIndex(sl => sl.type === 'any' || sl.type === st.gender);
+                    if (idx !== -1) {
+                        const sl = slots.front.splice(idx, 1)[0];
+                        grid[sl.r][sl.c] = st.name;
+                    } else {
+                        normalStudents.push(st);
+                    }
+                });
+
+                const allStudents = shuffle([...normalStudents]);
+                const allSlots = shuffle([...slots.front, ...slots.normal]);
+
+                const matchAndAssign = (genderStr) => {
+                    const targets = allStudents.filter(s => s.gender === genderStr);
+                    targets.forEach(st => {
+                        let slotIdx = allSlots.findIndex(s => s.type === genderStr);
+                        if (slotIdx === -1) slotIdx = allSlots.findIndex(s => s.type === 'any');
+                        if (slotIdx !== -1) {
+                            const sl = allSlots.splice(slotIdx, 1)[0];
+                            grid[sl.r][sl.c] = st.name;
+                            const removeIdx = allStudents.indexOf(st);
+                            if (removeIdx !== -1) allStudents.splice(removeIdx, 1);
+                        }
+                    });
+                };
+                matchAndAssign('male');
+                matchAndAssign('female');
+
+                allStudents.forEach(st => {
+                    if (allSlots.length > 0) {
+                        const sl = allSlots.pop();
+                        grid[sl.r][sl.c] = st.name;
+                    }
+                });
+
+                setSeats(grid);
+                setIsGenerated(true);
+            };
+
+            const handleSeatClick = (r, c) => {
+                if (swapSource) {
+                    const newSeats = seats.map(row => [...row]);
+                    const temp = newSeats[swapSource.r][swapSource.c];
+                    newSeats[swapSource.r][swapSource.c] = newSeats[r][c];
+                    newSeats[r][c] = temp;
+                    setSeats(newSeats);
+                    setSwapSource(null);
+                } else {
+                    setSwapSource({ r, c });
+                }
+            };
+
+            const saveToHistory = () => {
+                const title = prompt('保存名:', `${currentClass.name} ${new Date().toLocaleDateString()}`);
+                if (!title) return;
+                const entry = { 
+                    id: Date.now(), 
+                    title, 
+                    classId: currentClassId, 
+                    className: currentClass.name, 
+                    seats: JSON.parse(JSON.stringify(seats)), 
+                    // ここで、現在のクラス設定（行、列、ルール）も一緒に保存する
+                    config: currentConfig,
+                    rows: currentClass.rows,
+                    cols: currentClass.cols
+                };
+                saveState(null, [entry, ...history]);
+                alert('保存しました');
+            };
+
+            const loadHistory = (entry) => {
+                // 1. まず座席データ（名前）を復元
+                setSeats(entry.seats);
+                
+                // 2. クラスのレイアウト設定も、その履歴当時のものに書き換える
+                const updatedClasses = classes.map(cls => {
+                    if (cls.id === currentClassId) {
+                        return {
+                            ...cls,
+                            rows: entry.rows || entry.config.length, // 古いデータ互換
+                            cols: entry.cols || entry.config[0].length,
+                            config: entry.config
+                        };
+                    }
+                    return cls;
+                });
+                
+                // 3. 更新したクラスデータを保存
+                saveState(updatedClasses);
+                
+                // 4. 画面遷移
+                setIsGenerated(true);
+                setShowFixModal(false);
+            };
+
+            const getDisplayGrid = () => {
+                if (!isGenerated) return [];
+                const currentGrid = seats.map((row, r) => 
+                    row.map((name, c) => {
+                        const conf = (currentConfig[r] && currentConfig[r][c]) || { type: 'any' };
+                        const student = parseStudents().find(s => s.name === name);
+                        return { name, conf, student };
+                    })
+                );
+                if (viewDirection === 'front') return currentGrid;
+                else return [...currentGrid].reverse().map(row => [...row].reverse());
+            };
+
+            return (
+                <div className={`max-w-6xl mx-auto pb-20 ${printStyle === 'formal' ? 'print-formal' : ''}`}>
+                    <div className="flex justify-between items-end no-print px-2 mb-2">
+                        <div className="flex gap-1 overflow-x-auto pb-1 max-w-[50%]">
+                            {classes.map(cls => (
+                                <div key={cls.id} className="relative group flex-shrink-0">
+                                    <button onClick={() => { setCurrentClassId(cls.id); setIsGenerated(false); }} className={`px-4 py-2 rounded-t-lg font-bold text-sm whitespace-nowrap pr-8 ${currentClassId === cls.id ? 'bg-white text-cyan-700 border-t-4 border-cyan-400' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
+                                        {cls.name}
+                                    </button>
+                                    {classes.length > 1 && <span onClick={(e) => deleteClass(cls.id, e)} className="absolute right-2 top-2 text-gray-400 hover:text-red-500 cursor-pointer font-bold px-1">×</span>}
+                                </div>
+                            ))}
+                            <button onClick={addClass} className="px-3 py-2 rounded-t-lg bg-gray-200 hover:bg-cyan-100 text-cyan-600 font-bold flex-shrink-0">+</button>
+                        </div>
+                        <div className="flex flex-col items-end flex-shrink-0 gap-1">
+                            <div className="flex gap-1">
+                                <button onClick={exportData} className="text-xs bg-white border border-cyan-300 rounded px-2 py-1 font-bold text-cyan-600 hover:bg-cyan-50">📤 書き出し</button>
+                                <label className="text-xs bg-white border border-orange-300 rounded px-2 py-1 font-bold text-orange-600 hover:bg-orange-50 cursor-pointer">
+                                    📥 読み込み
+                                    <input type="file" accept=".json" onChange={importData} className="hidden" ref={fileInputRef} />
+                                </label>
+                            </div>
+                            <div className="flex gap-2 items-center">
+                                <button onClick={() => setShowFixModal('history')} className="text-xs bg-white border border-gray-300 rounded-lg px-3 py-1 font-bold text-gray-600 hover:bg-yellow-50 flex items-center gap-1 shadow-sm">📂 履歴</button>
+                                {saveMsg && <span className="text-[10px] text-cyan-600 font-bold">{saveMsg}</span>}
+                            </div>
+                        </div>
+                    </div>
+
+                    {!isGenerated ? (
+                        <div className="sketch-box p-4 md:p-8 bg-white">
+                            {error && <div className="bg-red-100 text-red-700 p-3 rounded mb-4 font-bold border-l-4 border-red-500">⚠️ {error}</div>}
+                            <div className="grid lg:grid-cols-2 gap-8">
+                                <div>
+                                    <h3 className="font-bold text-gray-700 mb-2 flex items-center gap-2"><span className="text-xl">📝</span> 名簿入力</h3>
+                                    <div className="bg-blue-50 text-xs p-2 rounded mb-2 text-blue-800">一行に一人：「名前, 性別, (前/視力)」<br/>例: 田中太郎, 男, 視力</div>
+                                    <textarea className="w-full h-64 p-3 border-2 border-gray-300 rounded-xl font-mono text-sm focus:border-cyan-400 outline-none leading-relaxed" value={currentClass.students || ''} onChange={(e) => { const updated = classes.map(c => c.id === currentClassId ? {...c, students: e.target.value} : c); saveState(updated); }} />
+                                </div>
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <h3 className="font-bold text-gray-700 flex items-center gap-2"><span className="text-xl">🏫</span> 教室レイアウト</h3>
+                                        <button onClick={() => setIsLayoutMode(!isLayoutMode)} className={`text-xs px-3 py-1 rounded-full font-bold border-2 transition ${isLayoutMode ? 'bg-orange-50 border-orange-400 text-orange-600' : 'bg-white border-gray-300 text-gray-500'}`}>{isLayoutMode ? '編集完了' : '⚙️ 設定を開く'}</button>
+                                    </div>
+                                    <div className={`bg-gray-50 p-4 rounded-xl border transition-all ${isLayoutMode ? 'ring-2 ring-orange-200' : ''}`}>
+                                        {isLayoutMode && (
+                                            <div className="mb-4 space-y-3 bg-white p-3 rounded-lg border shadow-sm">
+                                                <div className="flex justify-center items-center gap-4 text-sm font-bold text-gray-600">
+                                                    <label className="flex items-center gap-1">縦 <input type="number" min="1" max="15" value={currentClass.rows} onChange={e => handleDimensionChange('rows', e.target.value)} onBlur={() => handleDimensionBlur('rows')} className="w-12 text-center border rounded p-1" /></label>
+                                                    <span className="text-gray-300">×</span>
+                                                    <label className="flex items-center gap-1">横 <input type="number" min="1" max="15" value={currentClass.cols} onChange={e => handleDimensionChange('cols', e.target.value)} onBlur={() => handleDimensionBlur('cols')} className="w-12 text-center border rounded p-1" /></label>
+                                                </div>
+                                                <div className="flex gap-2">
+                                                    <button onClick={()=>setEditTool('paint')} className={`flex-1 py-1.5 rounded text-xs font-bold border ${editTool==='paint'?'bg-cyan-100 text-cyan-700 border-cyan-300':'bg-gray-100 text-gray-500'}`}>🖌️ 色塗モード</button>
+                                                    <button onClick={()=>setEditTool('fix')} className={`flex-1 py-1.5 rounded text-xs font-bold border ${editTool==='fix'?'bg-yellow-100 text-yellow-700 border-yellow-300':'bg-gray-100 text-gray-500'}`}>📍 指名モード</button>
+                                                </div>
+                                            </div>
+                                        )}
+                                        <div className="w-full overflow-x-auto custom-scroll flex flex-col items-center">
+                                            <div className="w-full text-center bg-gray-600 text-white text-[10px] py-1 rounded mb-1">黒板 (前)</div>
+                                            <div className="flex flex-col gap-2">
+                                                {(currentConfig).map((row, r) => (
+                                                    <div key={r} className="flex gap-2">
+                                                        {row.map((cell, c) => (
+                                                            <div key={c} className="editor-cell-wrapper">
+                                                                <div onClick={() => { if(!isLayoutMode) return; if(editTool === 'paint') { const nextType = TYPE_CYCLE[(TYPE_CYCLE.indexOf(cell.type) + 1) % 4]; const updated = classes.map(cls => { if(cls.id !== currentClassId) return cls; const newConf = [...cls.config]; newConf[r][c] = { ...cell, type: nextType }; return { ...cls, config: newConf }; }); saveState(updated); } else { setTargetCell({r, c}); setShowFixModal('student'); } }}
+                                                                    className={`editor-cell relative ${isLayoutMode ? 'cursor-pointer hover:opacity-80' : ''} ${cell.type === 'empty' ? 'editor-empty' : 'editor-filled'} ${cell.fixedName ? 'editor-fixed' : ''}`}
+                                                                >
+                                                                    {cell.fixedName ? <span className="text-[9px] w-full text-center truncate px-0.5 bg-yellow-100 font-bold">{cell.fixedName}</span> : <span className="emoji-fix">{CELL_ICONS[cell.type] || '❓'}</span>}
+                                                                    {isLayoutMode && r < 2 && <div className="absolute top-0 right-0 w-1.5 h-1.5 bg-red-400 rounded-full"></div>}
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="text-[10px] text-gray-400 font-bold mt-1">後ろ</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <button onClick={generateSeats} className="mt-8 w-full bg-cyan-500 text-white font-bold py-4 rounded-2xl shadow-lg text-xl hover:bg-cyan-600 active:scale-95 transition-transform flex justify-center items-center gap-2"><span>🎲</span> 席替えスタート</button>
+                        </div>
+                    ) : (
+                        <div className="sketch-box p-4 md:p-8 bg-white min-h-screen flex flex-col items-center">
+                            <div className="no-print w-full flex flex-wrap justify-between items-center mb-6 gap-3">
+                                <h2 className="text-2xl font-bold text-gray-700">🎉 結果発表</h2>
+                                <div className="flex gap-2">
+                                    <button onClick={saveToHistory} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 text-white rounded-full font-bold text-xs shadow-sm">💾 保存</button>
+                                    <button onClick={() => setIsGenerated(false)} className="px-3 py-2 bg-gray-500 hover:bg-gray-600 text-white rounded-full font-bold text-xs shadow-sm">戻る</button>
+                                    <button onClick={generateSeats} className="px-3 py-2 bg-cyan-500 hover:bg-cyan-600 text-white rounded-full font-bold text-xs shadow-sm">再試行</button>
+                                    <button onClick={() => window.print()} className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-bold text-xs shadow-sm">🖨️ 印刷</button>
+                                </div>
+                            </div>
+                            <div className="no-print bg-stone-100 p-3 rounded-xl mb-6 flex flex-wrap gap-4 items-center text-xs border border-stone-200 w-full justify-center">
+                                <div className="w-full text-center text-emerald-600 font-bold mb-2">👇 タップで座席入れ替え可能</div>
+                                <div className="flex items-center gap-2 bg-white px-2 py-1 rounded border"><span className="font-bold text-xs text-gray-500">向き:</span><select value={viewDirection} onChange={(e) => setViewDirection(e.target.value)} className="text-xs font-bold p-1 bg-transparent outline-none"><option value="front">前から (黒板が上)</option><option value="back">後ろから (黒板が下)</option></select></div>
+                                <div className="flex items-center gap-2 bg-white px-2 py-1 rounded border"><span className="font-bold text-xs text-gray-500">デザイン:</span><button onClick={()=>setPrintStyle('cute')} className={`px-2 py-0.5 rounded text-xs ${printStyle==='cute'?'bg-pink-100 font-bold text-pink-700':''}`}>可愛い</button><button onClick={()=>setPrintStyle('formal')} className={`px-2 py-0.5 rounded text-xs ${printStyle==='formal'?'bg-gray-700 text-white':''}`}>フォーマル</button></div>
+                                <label className="flex items-center gap-1 cursor-pointer bg-white px-2 py-1 rounded border select-none"><input type="checkbox" checked={showEyes} onChange={e=>setShowEyes(e.target.checked)} className="accent-cyan-500" /><span className="text-xs font-bold">目(前列)</span></label>
+                                <label className="flex items-center gap-1 cursor-pointer bg-white px-2 py-1 rounded border select-none"><input type="checkbox" checked={showStars} onChange={e=>setShowStars(e.target.checked)} className="accent-yellow-500" /><span className="text-xs font-bold">★(固定)</span></label>
+                            </div>
+                            <div className="flex flex-col items-center w-full max-w-full">
+                                {viewDirection === 'front' && <div className={`w-2/3 mb-6 text-center py-2 font-bold tracking-widest ${printStyle==='cute'?'blackboard':'border-b-4 border-black text-black'}`}>黒板</div>}
+                                <div className="w-full flex justify-center">
+                                    <div className="flex flex-col gap-2 md:gap-3 items-center" style={{ maxWidth: '100%', overflow: 'visible' }}>
+                                        {getDisplayGrid().map((row, r) => (
+                                            <div key={r} className="flex gap-2 md:gap-3 justify-center">
+                                                {row.map((cell, c) => {
+                                                    const { name, conf, student } = cell;
+                                                    const actualR = viewDirection === 'front' ? r : (seats.length - 1 - r);
+                                                    const actualC = viewDirection === 'front' ? c : (row.length - 1 - c);
+                                                    const isSelected = swapSource && swapSource.r === actualR && swapSource.c === actualC;
+                                                    if (conf.type === 'empty' && !name) return <div key={c} className="w-[12vw] h-[8vw] max-w-[7rem] max-h-[5rem] min-w-[3.5rem] min-h-[2.5rem] invisible"></div>;
+                                                    let noteClass = 'bg-white';
+                                                    if (printStyle === 'cute') {
+                                                        if (student?.gender === 'male') noteClass = 'note-male shadow-cute';
+                                                        else if (student?.gender === 'female') noteClass = 'note-female shadow-cute';
+                                                        else noteClass = 'note-any shadow-cute';
+                                                    } else { noteClass = 'border-formal'; }
+                                                    return (
+                                                        <div key={c} onClick={() => handleSeatClick(actualR, actualC)} className={`w-[12vw] h-[8vw] max-w-[7rem] max-h-[5rem] min-w-[3.5rem] min-h-[2.5rem] flex flex-col items-center justify-center relative p-1 sticky-note ${noteClass} ${printStyle === 'cute' ? 'rounded-sm' : ''} ${isSelected ? 'note-selected' : ''}`}>
+                                                            <span className={`text-center font-bold text-gray-800 leading-none whitespace-nowrap`} style={{ fontSize: getFontSize(name) }}>{name || ''}</span>
+                                                            <div className="absolute top-1 left-1 flex gap-0.5 pointer-events-none">
+                                                                {showEyes && student?.isFront && <span className="text-[10px]">👁️</span>}
+                                                                {showStars && conf.fixedName === name && <span className="text-[10px] text-yellow-600">★</span>}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                                {viewDirection === 'back' && <div className={`w-2/3 mt-6 text-center py-2 font-bold tracking-widest ${printStyle==='cute'?'blackboard':'border-t-4 border-black text-black'}`}>黒板</div>}
+                            </div>
+                        </div>
+                    )}
+
+                    {showFixModal && (
+                        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setShowFixModal(false)}>
+                            <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl flex flex-col max-h-[85vh]" onClick={e => e.stopPropagation()}>
+                                <h3 className="text-lg font-bold mb-4 border-b pb-2 text-center">{showFixModal === 'student' ? '📍 固定する生徒を選んでください' : '📂 保存された座席表'}</h3>
+                                <div className="flex-1 overflow-y-auto p-2 bg-gray-50 rounded-xl">
+                                    {showFixModal === 'student' ? (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button onClick={() => { const updated = classes.map(cls => { if(cls.id !== currentClassId) return cls; const nc = [...cls.config]; nc[targetCell.r][targetCell.c].fixedName = null; return {...cls, config: nc}; }); saveState(updated); setShowFixModal(false); }} className="col-span-2 py-3 bg-red-100 text-red-600 font-bold rounded border border-red-200 mb-2">固定を解除</button>
+                                            {parseStudents().map(s => (
+                                                <button key={s.name} onClick={() => { const updated = classes.map(cls => { if(cls.id !== currentClassId) return cls; const nc = [...cls.config]; nc[targetCell.r][targetCell.c].fixedName = s.name; return {...cls, config: nc}; }); saveState(updated); setShowFixModal(false); }} className="p-3 bg-white border rounded hover:bg-cyan-50 font-bold text-sm truncate text-left">{s.name}</button>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {history.length === 0 && <p className="text-center text-gray-400 py-8">履歴はありません</p>}
+                                            {history.map(h => (
+                                                <div key={h.id} className="bg-white p-3 rounded-lg border shadow-sm flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => loadHistory(h)}>
+                                                    <div><div className="font-bold text-gray-700">{h.title}</div><div className="text-xs text-gray-400">{h.className} - {new Date(h.id).toLocaleDateString()}</div></div>
+                                                    <button onClick={(e) => { e.stopPropagation(); if(confirm('削除しますか？')) saveState(null, history.filter(x => x.id !== h.id)); }} className="text-xs text-red-400 border border-red-200 px-2 py-1 rounded hover:bg-red-50">削除</button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                                <button onClick={() => setShowFixModal(false)} className="mt-4 w-full py-3 bg-gray-200 rounded-xl font-bold text-gray-600">閉じる</button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+        ReactDOM.createRoot(document.getElementById('app')).render(<SeatApp />);
+    </script>
+</body>
+</html>
